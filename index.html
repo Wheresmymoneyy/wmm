@@ -630,7 +630,7 @@
       <div class="titulo-sec">Tu cuenta</div>
       <p style="margin:0 0 6px;font-size:15px">Estás dentro como <strong id="quienSoy">—</strong>.</p>
       <p style="margin:0;font-size:13px;color:var(--muted)">Para compartir la app, manda el enlace de arriba. Cada persona crea su usuario y sus números quedan separados de los tuyos.</p>
-      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 21 · <span id="medidas">—</span></p>
+      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 22 · <span id="medidas">—</span></p>
     </div>
   </section>
   </main>
@@ -771,6 +771,28 @@
     <div class="fila-btn">
       <button id="cerrarFecha">Cancelar</button>
       <button class="pri" id="guardarFecha" disabled>Guardar</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgPago">
+  <!-- El autofocus va en .cuerpo, no en el campo: si enfocara el monto,
+       el iPhone abre el teclado encima del diálogo antes de que te dé
+       tiempo de leer cuánto debes. -->
+  <div class="cuerpo" tabindex="-1" autofocus>
+    <h2 id="pagoTitulo">Pagar</h2>
+    <p class="pista" id="pagoQue" style="margin-bottom:16px"></p>
+
+    <div class="campo">
+      <label for="pagoMonto">Cuánto pagaste</label>
+      <input type="number" id="pagoMonto" inputmode="decimal" step="0.01" min="0">
+    </div>
+
+    <p class="pista" id="pagoPista"></p>
+    <div id="errPago" class="aviso mal" style="display:none;margin-bottom:12px"></div>
+    <div class="fila-btn">
+      <button id="cerrarPago">Cancelar</button>
+      <button class="pri" id="guardarPago">Guardar pago</button>
     </div>
   </div>
 </dialog>
@@ -1674,25 +1696,13 @@ function pintaCreditoMes(t) {
       pr.title = 'Va para tu próximo corte';
       mto.appendChild(pr);
     }
-    if (cerrado > 0) {
+    /* El botón también sale cuando no hay nada vencido pero sí gasto del
+       periodo abierto: hay quien le abona a la tarjeta a media quincena,
+       sin esperar al corte, y antes no tenía dónde apuntarlo. */
+    if (cerrado > 0 || x.enCurso > 0) {
       var b = document.createElement('button');
-      b.className = 'mini'; b.textContent = 'Ya la pagué';
-      b.addEventListener('click', function () {
-        if (!confirm('¿Ya pagaste ' + pesos(cerrado) + ' de ' + x.nombre + '?' +
-            (x.enCurso > 0 ? '\n\nEs lo que se cerró en tu último corte. Los ' + pesos(x.enCurso) +
-             ' que llevas del periodo nuevo se quedan para la próxima.' : '\n\nQueda en ceros y se guarda el pago.'))) return;
-        b.disabled = true; b.textContent = 'Un momento…';
-        llamar('tarjetapago', { fila: x.fila, sello_nombre: x.nombre }, function (r) {
-          if (r && r.ok && r.estado) { pintar(r.estado); return; }
-          b.disabled = false; b.textContent = 'Ya la pagué';
-          // Que no falle en silencio: si el servidor dijo que no, hay que
-          // enseñar por qué, o la persona vuelve a picarle sin entender.
-          alert((r && r.mensaje) || 'No se pudo registrar el pago.');
-        }, function () {
-          b.disabled = false; b.textContent = 'Ya la pagué';
-          alert(FALTA_API ? SIN_API : SIN_RED);
-        });
-      });
+      b.className = 'mini'; b.textContent = cerrado > 0 ? 'Ya la pagué' : 'Abonar';
+      b.addEventListener('click', function () { abrePago(x); });
       d.appendChild(b);
     }
     l.appendChild(d);
@@ -1724,6 +1734,79 @@ function pintaCreditoMes(t) {
     l.appendChild(d);
   }
 }
+
+/* ---------- pagarle a la tarjeta ----------
+   Antes era un confirm() de "¿pagaste todo?" y nada más. Pero casi nadie
+   paga el estado de cuenta exacto el día que le toca: le abona lo que trae,
+   a veces dos veces en el mes. Si la única opción es "todo", la app te
+   obliga a mentirle, y el saldo deja de servir.
+   Dejar un número de más NO es un error del servidor: hay que cacharlo
+   aquí, porque un dedo que resbala en el teclado numérico escribe 45703
+   igual de fácil que 4570.3. */
+var PAGO = null;
+
+function abrePago(x) {
+  var cerrado = loQueDebe(x), curso = x.enCurso || 0;
+  PAGO = { fila: x.fila, nombre: x.nombre, total: redondeaApp(cerrado + curso) };
+
+  $('pagoTitulo').textContent = x.nombre;
+  $('pagoQue').textContent = cerrado > 0
+    ? (curso > 0
+        ? 'Se cerró ' + pesos(cerrado) + ' y llevas ' + pesos(curso) + ' del periodo nuevo.'
+        : 'Se cerró ' + pesos(cerrado) + '.')
+    : 'No hay nada vencido. Llevas ' + pesos(curso) + ' del periodo que no ha cerrado.';
+  $('pagoPista').textContent = cerrado > 0
+    ? 'Viene puesto lo que cerró. Cámbialo si abonaste otra cantidad.'
+    : 'Lo que abones se le resta a lo que llevas del periodo nuevo.';
+
+  $('pagoMonto').value = cerrado > 0 ? cerrado : '';
+  $('errPago').style.display = 'none';
+  $('guardarPago').disabled = false;
+  $('guardarPago').textContent = 'Guardar pago';
+  $('dlgPago').showModal();
+}
+
+function redondeaApp(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
+$('cerrarPago').addEventListener('click', function () { $('dlgPago').close(); });
+$('dlgPago').addEventListener('click', function (ev) { if (ev.target === this) this.close(); });
+
+$('guardarPago').addEventListener('click', function () {
+  if (!PAGO) return;
+  var b = this, err = $('errPago');
+  function mal(t) { err.textContent = t; err.style.display = ''; }
+
+  var v = redondeaApp($('pagoMonto').value);
+  if (!(v > 0)) return mal('Escribe cuánto pagaste.');
+  if (v > PAGO.total) {
+    return mal('Son más que todo lo que debes de ' + PAGO.nombre +
+               ' (' + pesos(PAGO.total) + ').');
+  }
+  err.style.display = 'none';
+  b.disabled = true; b.textContent = 'Un momento…';
+
+  llamar('tarjetapago', { fila: PAGO.fila, sello_nombre: PAGO.nombre, monto: v }, function (r) {
+    b.disabled = false; b.textContent = 'Guardar pago';
+    if (r && r.ok && r.estado) {
+      $('dlgPago').close();
+      pintar(r.estado);
+      /* Un servidor viejo ignora el monto y salda el cerrado completo sin
+         decir nada. Devuelve r.monto desde la versión que trae pagos
+         parciales, así que si no viene, o viene otro, hay que avisar. */
+      if (r.monto === undefined) {
+        alert('Ojo: se registró el pago completo, no los ' + pesos(v) + ' que pusiste.\n\n' +
+              'Tu código de Apps Script todavía no sabe de pagos parciales. Actualízalo y vuelve a publicar la versión.');
+      } else if (Math.abs(r.monto - v) > 0.005) {
+        alert('Se registró ' + pesos(r.monto) + ' en vez de ' + pesos(v) + '.');
+      }
+      return;
+    }
+    mal((r && r.mensaje) || 'No se pudo registrar el pago.');
+  }, function () {
+    b.disabled = false; b.textContent = 'Guardar pago';
+    mal(FALTA_API ? SIN_API : SIN_RED);
+  });
+});
 
 /* ---------- administrarlas ---------- */
 var TARJETA_EDITA_FILA = null, TARJETA_EDITA_NOMBRE = '', TARJETA_ANCLA = 'corte';
