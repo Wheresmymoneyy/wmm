@@ -296,6 +296,9 @@
   #jalon svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
   #jalon.suelta { background:var(--marca); border-color:var(--marca); color:var(--sobre-marca); }
   #jalon.girando svg { animation:vuelta .9s linear infinite; }
+  /* Cuando lo mueve el código y no el dedo, que baje y suba deslizándose.
+     La transición NO va en #jalon a secas: al arrastrarlo iría con retraso. */
+  #jalon.auto { transition:opacity .15s, transform .22s ease; }
   @keyframes vuelta { to { transform:rotate(360deg); } }
 
   /* Ocupa todo el alto de la pantalla de entrada y se queda en el centro. */
@@ -630,7 +633,7 @@
       <div class="titulo-sec">Tu cuenta</div>
       <p style="margin:0 0 6px;font-size:15px">Estás dentro como <strong id="quienSoy">—</strong>.</p>
       <p style="margin:0;font-size:13px;color:var(--muted)">Para compartir la app, manda el enlace de arriba. Cada persona crea su usuario y sus números quedan separados de los tuyos.</p>
-      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 22 · <span id="medidas">—</span></p>
+      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 23 · <span id="medidas">—</span></p>
     </div>
   </section>
   </main>
@@ -916,6 +919,26 @@ function avisoViejo(cuando) {
   a.textContent = 'Sin conexión · lo que ves es de ' + haceCuanto(cuando);
   a.classList.add('sale');
   ajustarFondo();   // el aviso le quita alto al scroller
+}
+
+/* La rueda de jalar-para-refrescar, movida por el código. Se reutiliza a
+   propósito: cuando la app arranca con la copia guardada y se actualiza por
+   detrás, es exactamente lo mismo que está pasando al jalar, y conviene que
+   se vea igual en vez de inventar un segundo aviso que haya que aprender. */
+function jalonGirando(si) {
+  var ind = $('jalon');
+  if (!ind) return;
+  if (si) {
+    ind.classList.add('auto', 'girando');
+    ind.style.transform = 'translateY(58px)';
+    ind.style.opacity = '1';
+    return;
+  }
+  ind.style.transform = '';
+  ind.style.opacity = '';
+  ind.classList.remove('suelta', 'girando');
+  // La transición se quita después, o el próximo arrastre va con retraso.
+  setTimeout(function () { ind.classList.remove('auto'); }, 260);
 }
 
 function guardaToken(t) { try { localStorage.setItem('gastos-token', t); } catch (e) {} }
@@ -2423,9 +2446,7 @@ function dibujaHistoria(meses) {
     activo = false;
     if (!refrescar) { descansar(); return; }
     refrescando = true;
-    ind.classList.add('girando');
-    ind.style.transform = 'translateY(58px)';
-    ind.style.opacity = '1';
+    jalonGirando(true);
     llamar('estado', {}, function (r) {
       if (r && r.ok) pintar(r);
       refrescando = false; descansar();
@@ -2436,11 +2457,7 @@ function dibujaHistoria(meses) {
     });
   }
 
-  function descansar() {
-    ind.style.transform = '';
-    ind.style.opacity = '';
-    ind.classList.remove('suelta', 'girando');
-  }
+  function descansar() { jalonGirando(false); }
 })();
 
 /* Lo que dice la línea de abajo en Cuenta sobre el modo sin conexión. No
@@ -2476,14 +2493,37 @@ if ('serviceWorker' in navigator) {
   var t = leeToken();
   if (!t) { modo(false); return; }
   TOKEN = t;
-  $('puerta').innerHTML = "<div class='cargando'><div class='cochi' role='img' aria-label='Ahorrando'><img class='signos' src='iconos/carga-signos.png' alt=''><img class='moneda' src='iconos/carga-moneda.png' alt=''><img class='cerdo' src='iconos/carga-cerdo.png' alt=''></div><span class='frase'>Ahorrando<i>.</i><i>.</i><i>.</i></span></div>";
+
+  /* Primero se pinta la copia del teléfono y la actualización va por detrás.
+     El dato ya estaba aquí desde la v21, nada más que solo se usaba cuando
+     se caía la red: esperar al servidor para enseñar algo que ya tenemos era
+     tiempo regalado, y encima el que más crece (el servidor tarda más entre
+     más movimientos hay). Medido: el 88% de lo que tarda el servidor es
+     formatear fechas, y nada de eso hace falta para pintar lo de ayer.
+
+     La franja amarilla de "sin conexión" NO sale aquí. Solo si la
+     actualización falla: si saliera siempre, cada apertura empezaría
+     gritando que algo anda mal cuando no anda mal nada. */
+  var copia = leeCopia();
+  if (copia) {
+    arrancar(copia.estado, true);
+    jalonGirando(true);
+  } else {
+    $('puerta').innerHTML = "<div class='cargando'><div class='cochi' role='img' aria-label='Ahorrando'><img class='signos' src='iconos/carga-signos.png' alt=''><img class='moneda' src='iconos/carga-moneda.png' alt=''><img class='cerdo' src='iconos/carga-cerdo.png' alt=''></div><span class='frase'>Ahorrando<i>.</i><i>.</i><i>.</i></span></div>";
+  }
+
   llamar('estado', {}, function (r) {
-    if (r && r.ok) { arrancar(r); return; }
-    borraToken(); location.reload();
+    jalonGirando(false);
+    if (!(r && r.ok)) { borraToken(); location.reload(); return; }
+    if (!copia) { arrancar(r); return; }
+    /* Si ya abrió una ventana, no se le repinta por debajo: estaría tocando
+       botones mientras los números le cambian de lugar. No se pierde nada,
+       porque toda acción devuelve el estado nuevo y repinta al terminar. */
+    if (document.querySelector('dialog[open]')) { guardaCopia(r); return; }
+    pintar(r);
   }, function () {
-    // No hubo red. Si hay copia guardada, se abre con ella y se avisa.
-    var c = leeCopia();
-    if (c) { arrancar(c.estado, true); avisoViejo(c.cuando); return; }
+    jalonGirando(false);
+    if (copia) { avisoViejo(copia.cuando); return; }
     $('puerta').innerHTML = '<div class="cargando">' + (FALTA_API ? SIN_API : 'No se pudo conectar.<br>Revisa tu internet y vuelve a abrir.') + '</div>';
   });
 })();
