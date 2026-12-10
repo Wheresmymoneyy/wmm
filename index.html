@@ -153,6 +153,10 @@
   .dosdatos .et { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
   .dosdatos .va { font-size:18px; font-weight:700; margin-top:2px; }
 
+  /* ---------- tu dinero ---------- */
+  .et-din { font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+  .grande-din { font-size:30px; font-weight:700; letter-spacing:-.025em; line-height:1.1; margin-top:2px; }
+
   .leyenda { display:flex; flex-direction:column; gap:7px; margin-top:4px; }
   .leyenda .fila { display:flex; align-items:center; gap:9px; font-size:14.5px; }
   .leyenda .sw { width:11px; height:11px; border-radius:3px; flex:none; }
@@ -572,6 +576,26 @@
 
   <!-- ============ HISTORIA ============ -->
   <section class="pantalla" id="p-historia">
+    <div class="tarjeta" id="tarjetaDinero">
+      <div class="titulo-sec">Tu dinero</div>
+
+      <div id="dineroHay" style="display:none">
+        <div class="et-din">En tus cuentas</div>
+        <div class="num grande-din" id="dineroCuentas">—</div>
+        <div class="dosdatos" style="margin-top:12px">
+          <div><div class="et">Debes de tarjetas</div><div class="va num" id="dineroDeuda">—</div></div>
+          <div><div class="et">Es tuyo de verdad</div><div class="va num" id="dineroNeto">—</div></div>
+        </div>
+        <p class="pista" style="margin:12px 0 0">El primero es el que ves en tu banco. El segundo es lo que te queda cuando les pagues a las tarjetas.</p>
+      </div>
+
+      <div id="dineroSin">
+        <p class="pista" style="margin:0 0 12px">La app sabe lo que entra y lo que sale, pero no con cuánto empezaste. Dile cuánto tienes hoy sumando todas tus cuentas y de ahí en adelante lo lleva sola.</p>
+      </div>
+
+      <button class="chico" id="abrirDinero" style="margin:12px 0 0">Decirle cuánto tengo</button>
+    </div>
+
     <div class="tarjeta">
       <div class="titulo-sec">Lo que entra contra lo que sale</div>
       <div id="barrasWrap"></div>
@@ -657,7 +681,7 @@
       <div class="titulo-sec">Tu cuenta</div>
       <p style="margin:0 0 6px;font-size:15px">Estás dentro como <strong id="quienSoy">—</strong>.</p>
       <p style="margin:0;font-size:13px;color:var(--muted)">Para compartir la app, manda el enlace de arriba. Cada persona crea su usuario y sus números quedan separados de los tuyos.</p>
-      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 24 · <span id="medidas">—</span></p>
+      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 25 · <span id="medidas">—</span></p>
     </div>
   </section>
   </main>
@@ -798,6 +822,34 @@
     <div class="fila-btn">
       <button id="cerrarFecha">Cancelar</button>
       <button class="pri" id="guardarFecha" disabled>Guardar</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgDinero">
+  <!-- autofocus en .cuerpo, no en el campo: si no, iOS abre el teclado encima
+       antes de que se alcance a leer cuánto calculó la app. -->
+  <div class="cuerpo" tabindex="-1" autofocus>
+    <h2>Mi dinero</h2>
+    <p class="pista" id="dineroPista" style="margin-bottom:16px"></p>
+
+    <div class="campo">
+      <label for="dineroMonto">Cuánto tienes hoy, sumando todas tus cuentas</label>
+      <input type="number" id="dineroMonto" inputmode="decimal" step="0.01" min="0">
+    </div>
+
+    <!-- La pregunta de la diferencia. Sale sola cuando hace falta: hasta que
+         la app sabe cuánto no cuadra, no hay nada que preguntar. -->
+    <div id="dineroDif" style="display:none">
+      <div class="aviso" id="dineroDifTexto" style="background:var(--surface-2)"></div>
+      <p class="pista" style="margin:0 0 8px">¿Qué fue?</p>
+      <div class="chips" id="dineroChips" style="margin-bottom:14px"></div>
+    </div>
+
+    <div id="errDinero" class="aviso mal" style="display:none;margin-bottom:12px"></div>
+    <div class="fila-btn">
+      <button id="cerrarDinero">Cancelar</button>
+      <button class="pri" id="guardarDinero">Guardar</button>
     </div>
   </div>
 </dialog>
@@ -1306,6 +1358,7 @@ function pintar(estado, deLaCopia) {
   pintaTop(estado.topGastos);
   pintaFijosMes(estado.fijos);
   pintaCreditoMes(estado.tarjetas);
+  pintaDinero(estado.dinero);
   pintaMesesMovs(estado.mesesMovs);
   dibujaHistoria(estado.meses);
   pintaMesesHist(estado.meses);
@@ -1775,6 +1828,102 @@ function pintaCreditoMes(t) {
     l.appendChild(d);
   }
 }
+
+/* ---------- tu dinero ----------
+   La app lleva una cuenta en paralelo de cuánto deberías tener:
+
+       punto de partida + lo ahorrado + lo que debes de tarjetas
+
+   Cada movimiento la mueve sola. Lo único que no la mueve son los intereses,
+   porque no hay movimiento que registrar: el banco te los abona y ya. Por eso
+   existe este botón — se escribe el saldo real, y la diferencia es, por
+   definición, todo lo que movió el dinero sin pasar por la app. */
+var DINERO = null;
+
+function pintaDinero(d) {
+  DINERO = d || null;
+  var hay = $('dineroHay'), sin = $('dineroSin'), btn = $('abrirDinero');
+  if (!d) { hay.style.display = 'none'; sin.style.display = ''; return; }
+
+  if (!d.configurado) {
+    hay.style.display = 'none'; sin.style.display = '';
+    btn.textContent = 'Decirle cuánto tengo';
+    return;
+  }
+  sin.style.display = 'none'; hay.style.display = '';
+  btn.textContent = 'Actualizar mi dinero';
+  $('dineroCuentas').textContent = pesos(d.enCuentas);
+  $('dineroDeuda').textContent = pesos(d.deuda);
+  $('dineroNeto').textContent = pesos(d.neto);
+}
+
+function abreDinero() {
+  var d = DINERO;
+  $('dineroPista').textContent = (d && d.configurado)
+    ? 'Según todo lo que has registrado, deberías tener ' + pesos(d.enCuentas) +
+      '. Abre tus bancos, súmalos y escribe lo que de verdad ves.'
+    : 'Abre tus bancos, suma todas tus cuentas y escribe el total. Es la única vez que tienes que hacerlo: la app saca sola con cuánto empezaste.';
+  $('dineroMonto').value = '';
+  $('dineroDif').style.display = 'none';
+  $('errDinero').style.display = 'none';
+  $('guardarDinero').disabled = false;
+  $('guardarDinero').textContent = 'Guardar';
+  $('dlgDinero').showModal();
+}
+
+$('abrirDinero').addEventListener('click', abreDinero);
+$('cerrarDinero').addEventListener('click', function () { $('dlgDinero').close(); });
+$('dlgDinero').addEventListener('click', function (ev) { if (ev.target === this) this.close(); });
+
+function mandaDinero(que) {
+  var b = $('guardarDinero'), err = $('errDinero');
+  function mal(t) { err.textContent = t; err.style.display = ''; }
+
+  var v = Math.round((Number($('dineroMonto').value) || 0) * 100) / 100;
+  if (!(v > 0)) return mal('Escribe cuánto tienes hoy en total.');
+  err.style.display = 'none';
+  b.disabled = true; b.textContent = 'Un momento…';
+
+  var datos = { total: v };
+  if (que) datos.que = que;
+
+  llamar('dinero', datos, function (r) {
+    b.disabled = false; b.textContent = 'Guardar';
+    if (r && r.ok && r.estado) { $('dlgDinero').close(); pintar(r.estado); return; }
+    // El servidor pide que se diga qué fue la diferencia: aquí se pregunta.
+    if (r && r.falta === 'que') { preguntaDiferencia(r.diferencia); return; }
+    mal((r && r.mensaje) || 'No se pudo guardar.');
+  }, function () {
+    b.disabled = false; b.textContent = 'Guardar';
+    mal(FALTA_API ? SIN_API : SIN_RED);
+  });
+}
+
+function preguntaDiferencia(dif) {
+  var caja = $('dineroDif'), chips = $('dineroChips');
+  var mas = dif > 0;
+  $('dineroDifTexto').textContent = 'Tus cuentas traen ' + pesos(Math.abs(dif)) +
+    (mas ? ' más' : ' menos') + ' de lo que yo tenía contado.';
+
+  chips.innerHTML = '';
+  var opciones = [];
+  /* "Intereses" solo cuando sobra dinero: un interés nunca te quita. Si falta,
+     la única explicación honesta es que algo no se registró. */
+  if (mas) opciones.push(['intereses', 'Intereses']);
+  opciones.push(['ajuste', mas ? 'Algo que no registré' : 'Un gasto que no registré']);
+
+  opciones.forEach(function (o) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = o[1];
+    b.addEventListener('click', function () { mandaDinero(o[0]); });
+    chips.appendChild(b);
+  });
+
+  caja.style.display = '';
+  $('errDinero').style.display = 'none';
+}
+
+$('guardarDinero').addEventListener('click', function () { mandaDinero(null); });
 
 /* ---------- pagarle a la tarjeta ----------
    Antes era un confirm() de "¿pagaste todo?" y nada más. Pero casi nadie
