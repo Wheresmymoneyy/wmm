@@ -432,6 +432,25 @@
   #dlgEstado details { margin-top:16px; font-size:13.5px; color:var(--muted); }
   #dlgEstado details summary { cursor:pointer; font-weight:600; }
   #dlgEstado details p { margin:6px 0; }
+
+  /* ---------- buscador de movimientos (v29) ---------- */
+  .buscador { display:flex; gap:8px; margin:3px 0 12px; }
+  .caja-busca { flex:1; min-width:0; display:flex; align-items:center; gap:8px; background:var(--surface);
+    border:1px solid var(--line); border-radius:12px; padding:0 10px 0 12px; }
+  .caja-busca:focus-within { outline:2px solid var(--accent); outline-offset:1px; border-color:transparent; }
+  .caja-busca svg, .busca-dia svg { width:18px; height:18px; flex:none; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; }
+  .caja-busca input { flex:1; min-width:0; border:0; background:transparent; color:var(--ink);
+    font-size:16px; font-family:inherit; padding:11px 0; outline:none; -webkit-appearance:none; appearance:none; }
+  .caja-busca input::-webkit-search-cancel-button { display:none; }
+  .busca-x { border:0; background:var(--surface-2); color:var(--muted); width:24px; height:24px; border-radius:50%;
+    font-size:17px; line-height:1; cursor:pointer; flex:none; padding:0; }
+  .busca-dia { position:relative; flex:none; display:flex; align-items:center; gap:6px; background:var(--surface);
+    border:1px solid var(--line); border-radius:12px; padding:0 12px; font-size:14.5px; color:var(--ink); cursor:pointer; }
+  .busca-dia.on { background:var(--accent-soft); border-color:var(--accent); color:var(--accent-ink); font-weight:600; }
+  .busca-dia.on svg { stroke:var(--accent-ink); }
+  /* El input de fecha queda encima, invisible: tocar el botón abre el calendario del teléfono. */
+  .busca-dia input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer; font-size:16px; }
+  #resBusca .cuantos { font-size:13px; color:var(--muted); margin:-2px 0 8px; }
 </style>
 </head>
 <body>
@@ -597,6 +616,22 @@
 
   <!-- ============ MOVIMIENTOS ============ -->
   <section class="pantalla" id="p-movimientos">
+    <!-- Buscador (v29). Busca en lo que la app ya tiene cargado (12 meses),
+         así que es instantáneo y funciona sin internet. -->
+    <div class="buscador">
+      <div class="caja-busca">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <input type="search" id="busca" placeholder="Buscar: oxxo, 500, comida, 17 nov…" enterkeyhint="search"
+               autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+        <button id="buscaBorra" class="busca-x" aria-label="Borrar búsqueda" style="display:none">&times;</button>
+      </div>
+      <label class="busca-dia" id="buscaDiaBtn" title="Buscar por fecha">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+        <span id="buscaDiaTxt">Fecha</span>
+        <input type="date" id="buscaDia">
+      </label>
+    </div>
+    <div id="resBusca" style="display:none"></div>
     <div id="mesesMovs"></div>
   </section>
 
@@ -707,7 +742,7 @@
       <div class="titulo-sec">Tu cuenta</div>
       <p style="margin:0 0 6px;font-size:15px">Estás dentro como <strong id="quienSoy">—</strong>.</p>
       <p style="margin:0;font-size:13px;color:var(--muted)">Para compartir la app, manda el enlace de arriba. Cada persona crea su usuario y sus números quedan separados de los tuyos.</p>
-      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 28 · <span id="medidas">—</span></p>
+      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 29 · <span id="medidas">—</span></p>
     </div>
   </section>
   </main>
@@ -1417,6 +1452,7 @@ function pintar(estado, deLaCopia) {
   pintaCreditoMes(estado.tarjetas);
   pintaDinero(estado.dinero);
   pintaMesesMovs(estado.mesesMovs);
+  aplicaBusqueda();   // si había una búsqueda, que siga después de borrar o refrescar
   dibujaHistoria(estado.meses);
   pintaMesesHist(estado.meses);
   // En "El mes" el ahorro es el de este mes. El acumulado de siempre vive
@@ -1686,6 +1722,126 @@ function cajaMes(clave, titulo, subtitulo, saldo, abiertoPorDefecto) {
   d.cuerpo = cuerpo;
   return d;
 }
+
+/* ---------- buscador de movimientos (v29) ----------
+   Busca en los doce meses que la app ya tiene, sin preguntarle al servidor:
+   sale al instante y sirve sin internet. Cada palabra tiene que aparecer en
+   algún lado del movimiento (concepto, categoría, tarjeta, método, monto o
+   fecha), sin importar acentos ni mayúsculas: "oxxo nov" encuentra los Oxxo
+   de noviembre. Con la fecha elegida, solo ese día. */
+var MESES_LARGOS = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+function sinAcentos(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+
+function textoBuscable(m) {
+  var p = String(m.iso || '').split('-');      // aaaa-mm-dd
+  var dia = +p[2], mes = +p[1];
+  var monto = Number(m.monto) || 0;
+  return sinAcentos([
+    m.concepto, m.etiqueta, m.metodo, m.tarjeta, m.tipo, m.cuando,
+    monto.toFixed(2), String(monto), Math.round(monto),
+    mes ? MESES_LARGOS[mes - 1] : '',
+    dia + '/' + mes, (dia < 10 ? '0' : '') + dia + '/' + (mes < 10 ? '0' : '') + mes,
+    dia + '/' + mes + '/' + p[0]
+  ].join(' | '));
+}
+
+/* Saca de lo escrito lo que es fecha ("17 nov", "17 de noviembre", "17/11",
+   "noviembre") y lo que es monto ("500", "$65.70"): esos se comparan como
+   fecha y como número, no como texto. Si no, "500" encontraría también los
+   de $1,500, y "17 nov" cualquier cosa de noviembre a las 17:00. */
+var MES_DE = (function () {
+  var o = {};
+  MESES_LARGOS.forEach(function (m, i) { o[m] = i + 1; o[m.slice(0, 3)] = i + 1; });
+  o.sept = 9; o.setiembre = 9;
+  return o;
+})();
+function entiendeBusqueda(q) {
+  var f = { dia: 0, mes: 0, anio: 0, montos: [], palabras: [] };
+  q = q.replace(/\$/g, ' ').replace(/(\d),(\d{3})/g, '$1$2');
+  var m;
+  if ((m = q.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/))) {
+    f.dia = +m[1]; f.mes = +m[2]; if (m[3]) f.anio = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    q = q.replace(m[0], ' ');
+  } else if ((m = q.match(/\b(\d{1,2})\s+(?:de\s+)?([a-z]{3,10})\b/)) && MES_DE[m[2]] && +m[1] >= 1 && +m[1] <= 31) {
+    f.dia = +m[1]; f.mes = MES_DE[m[2]];
+    q = q.replace(m[0], ' ');
+  }
+  q.split(/\s+/).filter(Boolean).forEach(function (w) {
+    if (!f.mes && MES_DE[w] && w.length >= 3) { f.mes = MES_DE[w]; return; }
+    if (/^\d{4}$/.test(w) && +w >= 2020 && +w <= 2100 && !f.anio) { f.anio = +w; return; }
+    if (/^\d+(\.\d{1,2})?$/.test(w)) { f.montos.push({ n: +w, exacto: w.indexOf('.') >= 0 }); return; }
+    if (w === 'de') return;
+    f.palabras.push(w);
+  });
+  return f;
+}
+
+function todosLosMovs() {
+  var out = [];
+  ((E && E.mesesMovs) || []).forEach(function (g) { out = out.concat(g.movimientos || []); });
+  return out;
+}
+
+function aplicaBusqueda() {
+  var q = sinAcentos($('busca').value).trim();
+  var dia = $('buscaDia').value;
+  $('buscaBorra').style.display = q ? '' : 'none';
+  var btn = $('buscaDiaBtn');
+  btn.classList.toggle('on', !!dia);
+  $('buscaDiaTxt').textContent = dia ? fechaBonita(dia) : 'Fecha';
+
+  var res = $('resBusca'), meses = $('mesesMovs');
+  if (!q && !dia) { res.style.display = 'none'; meses.style.display = ''; return; }
+  meses.style.display = 'none'; res.style.display = '';
+
+  var f = entiendeBusqueda(q);
+  var hallados = todosLosMovs().filter(function (m) {
+    if (dia && m.iso !== dia) return false;
+    var p = String(m.iso || '').split('-');
+    if (f.dia && +p[2] !== f.dia) return false;
+    if (f.mes && +p[1] !== f.mes) return false;
+    if (f.anio && +p[0] !== f.anio) return false;
+    var monto = Number(m.monto) || 0;
+    if (!f.montos.every(function (x) { return x.exacto ? Math.abs(monto - x.n) < 0.005 : Math.floor(monto + 0.0001) === x.n; })) return false;
+    if (!f.palabras.length) return true;
+    var t = textoBuscable(m);
+    return f.palabras.every(function (w) { return t.indexOf(w) >= 0; });
+  });
+
+  res.innerHTML = '';
+  var caja = document.createElement('div'); caja.className = 'tarjeta';
+  var cuantos = document.createElement('div'); cuantos.className = 'cuantos';
+  if (hallados.length) {
+    var g = 0, i = 0;
+    hallados.forEach(function (m) { if (m.tipo === 'Ingreso') i += Number(m.monto) || 0; else g += Number(m.monto) || 0; });
+    cuantos.textContent = hallados.length + (hallados.length === 1 ? ' movimiento' : ' movimientos') +
+      (g ? ' · salió ' + pesos(g) : '') + (i ? ' · entró ' + pesos(i) : '');
+  } else {
+    cuantos.textContent = 'No encontré nada. Busco en los últimos 12 meses.';
+  }
+  caja.appendChild(cuantos);
+  if (hallados.length) {
+    var lista = document.createElement('div'); lista.className = 'lista';
+    pintaLista(lista, hallados);
+    caja.appendChild(lista);
+  }
+  res.appendChild(caja);
+}
+
+function fechaBonita(iso) {
+  var p = iso.split('-');
+  return (+p[2]) + ' ' + MESES_LARGOS[(+p[1]) - 1].slice(0, 3);
+}
+
+$('busca').addEventListener('input', aplicaBusqueda);
+$('busca').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') this.blur(); });
+$('buscaBorra').addEventListener('click', function () { $('busca').value = ''; aplicaBusqueda(); });
+$('buscaDia').addEventListener('change', aplicaBusqueda);
+/* Tocar el botón de fecha cuando ya hay una elegida la quita (el calendario
+   de iOS no siempre trae "Borrar"). */
+$('buscaDiaBtn').addEventListener('click', function (ev) {
+  if ($('buscaDia').value) { ev.preventDefault(); $('buscaDia').value = ''; aplicaBusqueda(); }
+});
 
 function pintaMesesMovs(grupos) {
   var c = $('mesesMovs');
