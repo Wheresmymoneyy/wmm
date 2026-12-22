@@ -707,7 +707,7 @@
       <div class="titulo-sec">Tu cuenta</div>
       <p style="margin:0 0 6px;font-size:15px">Estás dentro como <strong id="quienSoy">—</strong>.</p>
       <p style="margin:0;font-size:13px;color:var(--muted)">Para compartir la app, manda el enlace de arriba. Cada persona crea su usuario y sus números quedan separados de los tuyos.</p>
-      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 27 · <span id="medidas">—</span></p>
+      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 28 · <span id="medidas">—</span></p>
     </div>
   </section>
   </main>
@@ -2099,7 +2099,8 @@ var EDO = null;   // { tarjeta, estado (lo leído del PDF), cotejo }
 function cargaScript(src) {
   return new Promise(function (ok, mal) {
     var s = document.createElement('script');
-    s.src = src; s.onload = ok; s.onerror = mal;
+    s.src = src; s.onload = ok;
+    s.onerror = function () { s.remove(); mal(); };
     document.head.appendChild(s);
   });
 }
@@ -2108,7 +2109,7 @@ function cargaLectores() {
   if (!window.pdfjsLib) p.push(cargaScript(PDFJS + 'pdf.min.js').then(function () {
     window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js';
   }));
-  if (!window.Estados) p.push(cargaScript('estados.js?v=27'));
+  if (!window.Estados) p.push(cargaScript('estados.js?v=28'));
   return Promise.all(p);
 }
 
@@ -2153,7 +2154,8 @@ $('edoPdf').addEventListener('change', function () {
   var listo = function () { boton.textContent = 'Elegir el PDF'; };
 
   f.arrayBuffer().then(function (buf) {
-    return cargaLectores().then(function () { return abrePdf(new Uint8Array(buf), null); });
+    return cargaLectores().catch(function () { throw new Error('sin-red'); })
+      .then(function () { return abrePdf(new Uint8Array(buf), null); });
   }).then(function (items) {
     var e = window.Estados.leer(items);
     if (!e) { listo(); errEdo('Todavía no sé leer estados de cuenta de este banco. Por ahora solo Plata y Nu.'); return; }
@@ -2176,7 +2178,8 @@ $('edoPdf').addEventListener('change', function () {
     }, function () { listo(); errEdo(FALTA_API ? SIN_API : SIN_RED); });
   }).catch(function (ex) {
     listo();
-    errEdo(ex && ex.message === 'sin-clave' ? 'Sin la contraseña no se puede abrir ese PDF.'
+    errEdo(ex && ex.message === 'sin-red' ? 'Para leer el PDF necesito internet la primera vez. Conéctate y vuelve a intentar.'
+         : ex && ex.message === 'sin-clave' ? 'Sin la contraseña no se puede abrir ese PDF.'
                                              : 'No pude abrir ese PDF. ¿Es el estado de cuenta que te manda el banco?');
   });
 });
@@ -2355,16 +2358,22 @@ function pintaCotejo() {
 }
 
 function arreglaEdo(ops, b) {
-  if (!EDO) return;
+  if (!EDO || EDO.ocupado) return;
+  /* Mientras va uno, ninguno: dos toques rápidos en "Agregar" y "Agregar los
+     4" registrarían lo mismo dos veces. */
+  EDO.ocupado = true;
+  var todos = document.querySelectorAll('#edoListas button');
+  var suelta = function () { EDO.ocupado = false; todos.forEach(function (x) { x.disabled = false; }); };
+  todos.forEach(function (x) { x.disabled = true; });
   var antes = b.textContent;
-  b.disabled = true; b.textContent = '…';
+  b.textContent = '…';
   errEdo('');
   llamar('cotejoarreglo', { tarjeta: EDO.tarjeta, estado: EDO.estado, ops: ops }, function (r) {
-    if (!r || !r.ok) { b.disabled = false; b.textContent = antes; errEdo((r && r.mensaje) || 'No se pudo.'); return; }
+    if (!r || !r.ok) { suelta(); b.textContent = antes; errEdo((r && r.mensaje) || 'No se pudo.'); return; }
     if (r.estado) { var est = r.estado; delete r.estado; pintar(est); }
-    EDO.cotejo = r;
+    EDO.cotejo = r; EDO.ocupado = false;
     pintaCotejo();
-  }, function () { b.disabled = false; b.textContent = antes; errEdo(FALTA_API ? SIN_API : SIN_RED); });
+  }, function () { suelta(); b.textContent = antes; errEdo(FALTA_API ? SIN_API : SIN_RED); });
 }
 
 $('abrirTarjetas').addEventListener('click', function () {
