@@ -406,6 +406,32 @@
   ol.pasos code { background:var(--accent-soft); color:var(--accent-ink); border-radius:4px; padding:1px 5px; font-size:.88em; }
   a.enlace-pri { display:inline-block; text-decoration:none; background:var(--accent); color:#fff; border-radius:11px; padding:11px 18px; font-weight:700; font-size:15px; }
   @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+
+  /* ---------- revisar estado de cuenta (v26) ---------- */
+  #dlgEstado { max-height:calc(100% - 40px); }
+  #dlgEstado .cuerpo { overflow-y:auto; max-height:calc(100dvh - 60px); }
+  .campo select { width:100%; border:1px solid var(--line); background:var(--surface); color:var(--ink);
+    border-radius:11px; padding:12px 14px; font-size:17px; font-family:inherit; }
+  label.edo-archivo { display:block; text-align:center; box-sizing:border-box; }
+  .edo-sec { margin:18px 0 4px; font-size:13px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .edo-sec small { text-transform:none; letter-spacing:0; font-weight:500; }
+  .edo-it { padding:11px 0; border-bottom:1px solid var(--line); }
+  .edo-it:last-child { border-bottom:0; }
+  .edo-fila { display:flex; align-items:baseline; gap:10px; }
+  .edo-fila .q { flex:1; min-width:0; font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .edo-fila .n { font-size:15px; font-weight:700; white-space:nowrap; }
+  .edo-it .m { font-size:12.5px; color:var(--muted); margin-top:2px; }
+  .edo-acc { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .edo-acc input, .edo-acc select { flex:1; min-width:0; border:1px solid var(--line); background:var(--surface); color:var(--ink);
+    border-radius:9px; padding:8px 10px; font-size:15px; font-family:inherit; }
+  .edo-acc button { flex:none; border:1px solid var(--line); background:var(--surface-2); color:var(--ink);
+    border-radius:9px; padding:8px 13px; font-size:14px; font-weight:600; font-family:inherit; cursor:pointer; }
+  .edo-acc button.pri { background:var(--marca); color:var(--sobre-marca); border-color:var(--marca); }
+  .edo-acc button.ojo { background:var(--warn-soft); color:var(--warn); border-color:var(--warn); }
+  .edo-acc button:disabled { opacity:.5; }
+  #dlgEstado details { margin-top:16px; font-size:13.5px; color:var(--muted); }
+  #dlgEstado details summary { cursor:pointer; font-weight:600; }
+  #dlgEstado details p { margin:6px 0; }
 </style>
 </head>
 <body>
@@ -681,7 +707,7 @@
       <div class="titulo-sec">Tu cuenta</div>
       <p style="margin:0 0 6px;font-size:15px">Estás dentro como <strong id="quienSoy">—</strong>.</p>
       <p style="margin:0;font-size:13px;color:var(--muted)">Para compartir la app, manda el enlace de arriba. Cada persona crea su usuario y sus números quedan separados de los tuyos.</p>
-      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 25 · <span id="medidas">—</span></p>
+      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 27 · <span id="medidas">—</span></p>
     </div>
   </section>
   </main>
@@ -876,6 +902,36 @@
   </div>
 </dialog>
 
+<dialog id="dlgEstado">
+  <div class="cuerpo" tabindex="-1" autofocus>
+    <h2>Revisar estado de cuenta</h2>
+
+    <!-- Paso 1: elegir el PDF -->
+    <div id="edoPaso1">
+      <p class="pista">Sube el PDF que te manda tu banco. Se lee aquí en tu teléfono; al servidor solo van los movimientos, no el archivo.</p>
+      <div class="campo">
+        <label for="edoTarjeta">¿De qué tarjeta es?</label>
+        <select id="edoTarjeta"></select>
+      </div>
+      <label class="chico pri edo-archivo" for="edoPdf">Elegir el PDF</label>
+      <input type="file" id="edoPdf" accept="application/pdf,.pdf" hidden>
+      <p class="pista" style="margin-top:2px">Por ahora sé leer los de <b>Plata</b> y <b>Nu</b>.</p>
+    </div>
+
+    <!-- Paso 2: el resultado -->
+    <div id="edoPaso2" style="display:none">
+      <div id="edoResumen" class="aviso"></div>
+      <div id="edoListas"></div>
+    </div>
+
+    <div id="errEstado" class="aviso mal" style="display:none;margin-bottom:12px"></div>
+    <div class="fila-btn">
+      <button id="cerrarEstado">Cerrar</button>
+      <button id="otroEstado" style="display:none">Otro PDF</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="dlgCfg">
   <div class="cuerpo" autofocus tabindex="-1">
     <h2>Ajustes</h2>
@@ -911,6 +967,7 @@
 
     <button class="fila-grupo" id="abrirFijos">Mis gastos fijos</button>
     <button class="fila-grupo" id="abrirTarjetas">Mis tarjetas</button>
+    <button class="fila-grupo" id="abrirEstado">Revisar estado de cuenta</button>
 
     <div class="fila-btn" style="margin-top:16px">
       <button id="cerrarCfg">Cerrar</button>
@@ -2025,6 +2082,289 @@ function chipsAncla() {
     ? 'Pagas el mismo día cada mes y el corte cae esos días antes.'
     : 'Cortas el mismo día cada mes y pagas esos días después.') +
     ' Vienen en tu estado de cuenta.';
+}
+
+/* ============ revisar estado de cuenta (v26) ============
+   El PDF se lee AQUÍ, en el teléfono, con pdf.js (se carga solo la primera
+   vez que se usa, para no hacer más lenta la apertura). Al servidor solo van
+   los renglones ya leídos; él los empareja con lo que registraste con esa
+   tarjeta y regresa qué cuadra, qué falta, qué sobra y qué está casi igual.
+
+   Cada arreglo es un toque de la persona —nunca se agrega ni se quita nada
+   solo— y de regreso llega el cotejo recalculado, así que la lista se va
+   vaciando conforme arreglas. */
+var PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+var EDO = null;   // { tarjeta, estado (lo leído del PDF), cotejo }
+
+function cargaScript(src) {
+  return new Promise(function (ok, mal) {
+    var s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = mal;
+    document.head.appendChild(s);
+  });
+}
+function cargaLectores() {
+  var p = [];
+  if (!window.pdfjsLib) p.push(cargaScript(PDFJS + 'pdf.min.js').then(function () {
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js';
+  }));
+  if (!window.Estados) p.push(cargaScript('estados.js?v=27'));
+  return Promise.all(p);
+}
+
+function fechaEdo(t) {   // '2026-11-17' → '17 nov'
+  var m = String(t).split('-');
+  var MES = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  return (+m[2]) + ' ' + MES[(+m[1]) - 1];
+}
+function errEdo(t) { var e = $('errEstado'); e.textContent = t || ''; e.style.display = t ? '' : 'none'; }
+
+$('abrirEstado').addEventListener('click', function () {
+  $('dlgCfg').close();
+  var lista = misTarjetas();
+  if (!lista.length) { alert('Primero agrega tu tarjeta en Ajustes → Mis tarjetas.'); return; }
+  var sel = $('edoTarjeta');
+  sel.innerHTML = '';
+  lista.forEach(function (x) {
+    var o = document.createElement('option'); o.value = x.nombre; o.textContent = x.nombre; sel.appendChild(o);
+  });
+  EDO = null;
+  $('edoPaso1').style.display = ''; $('edoPaso2').style.display = 'none';
+  $('otroEstado').style.display = 'none';
+  $('edoPdf').value = '';
+  errEdo('');
+  $('dlgEstado').showModal();
+  cargaLectores().catch(function () {});   // que ya vaya bajando mientras eliges
+});
+$('cerrarEstado').addEventListener('click', function () { $('dlgEstado').close(); });
+$('otroEstado').addEventListener('click', function () {
+  EDO = null; $('edoPdf').value = '';
+  $('edoPaso1').style.display = ''; $('edoPaso2').style.display = 'none';
+  this.style.display = 'none'; errEdo('');
+});
+
+$('edoPdf').addEventListener('change', function () {
+  var f = this.files && this.files[0];
+  if (!f) return;
+  var tarjeta = $('edoTarjeta').value;
+  var boton = document.querySelector('label.edo-archivo');
+  boton.textContent = 'Leyendo el PDF…';
+  errEdo('');
+  var listo = function () { boton.textContent = 'Elegir el PDF'; };
+
+  f.arrayBuffer().then(function (buf) {
+    return cargaLectores().then(function () { return abrePdf(new Uint8Array(buf), null); });
+  }).then(function (items) {
+    var e = window.Estados.leer(items);
+    if (!e) { listo(); errEdo('Todavía no sé leer estados de cuenta de este banco. Por ahora solo Plata y Nu.'); return; }
+    // Si la tarjeta elegida no se parece al banco del PDF, mejor preguntar.
+    var k = function (t) { return String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); };
+    if (k(tarjeta).indexOf(k(e.banco)) < 0 &&
+        !confirm('Este estado de cuenta es de ' + e.banco + ' y elegiste "' + tarjeta + '". ¿Seguro que es esa tarjeta?')) {
+      listo(); return;
+    }
+    boton.textContent = 'Revisando…';
+    var estado = { banco: e.banco, inicio: e.inicio, fin: e.fin, saldo: e.saldo, anterior: e.anterior,
+                   renglones: e.renglones.map(function (r) { return { fecha: r.fecha, desc: r.desc, monto: r.monto }; }) };
+    llamar('cotejar', { tarjeta: tarjeta, estado: estado }, function (r) {
+      listo();
+      if (!r || !r.ok) { errEdo((r && r.mensaje) || 'No se pudo revisar.'); return; }
+      EDO = { tarjeta: tarjeta, estado: estado, cotejo: r, incompleto: e.cuadra ? 0 : e.faltante };
+      $('edoPaso1').style.display = 'none'; $('edoPaso2').style.display = '';
+      $('otroEstado').style.display = '';
+      pintaCotejo();
+    }, function () { listo(); errEdo(FALTA_API ? SIN_API : SIN_RED); });
+  }).catch(function (ex) {
+    listo();
+    errEdo(ex && ex.message === 'sin-clave' ? 'Sin la contraseña no se puede abrir ese PDF.'
+                                             : 'No pude abrir ese PDF. ¿Es el estado de cuenta que te manda el banco?');
+  });
+});
+
+// Algunos bancos le ponen contraseña al PDF: se pide y se reintenta.
+function abrePdf(bytes, clave) {
+  var pdfjs = window.pdfjsLib;
+  var leer = { getDocument: function (o) { if (clave) o.password = clave; return pdfjs.getDocument(o); } };
+  return window.Estados.itemsDePdf(leer, bytes.slice()).catch(function (ex) {
+    if (ex && ex.name === 'PasswordException') {
+      var c = prompt(clave ? 'Esa no es. Escribe la contraseña del PDF:' : 'Ese PDF tiene contraseña. Escríbela:');
+      if (!c) throw new Error('sin-clave');
+      return abrePdf(bytes, c);
+    }
+    throw ex;
+  });
+}
+
+function pintaCotejo() {
+  var c = EDO.cotejo, L = $('edoListas'), res = $('edoResumen');
+  var pendientes = c.etiquetas.length + c.faltan.length + c.casi.length +
+                   c.sobran.filter(function (s) { return !s.tarde; }).length;
+  var tarde = c.sobran.filter(function (s) { return s.tarde; });
+  var montoTarde = tarde.reduce(function (t, s) { return t + s.monto; }, 0);
+
+  var txt = c.tarjeta + ' · ' + fechaEdo(c.periodo.inicio) + ' al ' + fechaEdo(c.periodo.fin) + '\n';
+  if (!pendientes) {
+    res.className = 'aviso ok';
+    txt += 'Todo lo de este estado de cuenta ya está en tu app (' + c.cuadran + ' movimientos).';
+    if (Math.abs(c.diferencia + montoTarde) < 0.05) txt += '\nY el saldo cuadra: ' + pesos(c.saldoBanco) + '.';
+  } else {
+    res.className = 'aviso';
+    res.style.background = 'var(--surface-2)';
+    txt += 'Cuadran ' + c.cuadran + ' movimientos. ' +
+           (pendientes === 1 ? 'Hay 1 cosa que revisar.' : 'Hay ' + pendientes + ' cosas que revisar.') +
+           '\nEl banco dice ' + pesos(c.saldoBanco) + ' al corte; tu app, ' + pesos(redondeaApp(c.saldoApp - montoTarde)) +
+           (montoTarde ? ' (sin contar lo que el banco cobra el mes siguiente)' : '') + '.';
+  }
+  if (Math.abs(c.resto) >= 0.05) {
+    txt += '\n' + pesos(Math.abs(c.resto)) + ' de la diferencia vienen de antes de este periodo. Revisa primero el estado de cuenta anterior.';
+  }
+  if (EDO.incompleto) txt += '\nOjo: no pude leer todos los renglones del PDF (faltan ' + pesos(Math.abs(EDO.incompleto)) + ').';
+  res.textContent = txt;
+
+  L.innerHTML = '';
+  var sec = function (titulo, nota) {
+    var h = document.createElement('div'); h.className = 'edo-sec';
+    h.textContent = titulo;
+    if (nota) { var s = document.createElement('small'); s.textContent = ' · ' + nota; h.appendChild(s); }
+    L.appendChild(h);
+    var caja = document.createElement('div'); L.appendChild(caja); return caja;
+  };
+  var item = function (caja, q, n, m) {
+    var d = document.createElement('div'); d.className = 'edo-it';
+    d.innerHTML = '<div class="edo-fila"><span class="q"></span><span class="n num"></span></div><div class="m"></div><div class="edo-acc"></div>';
+    d.querySelector('.q').textContent = q;
+    d.querySelector('.n').textContent = n;
+    d.querySelector('.m').textContent = m || '';
+    caja.appendChild(d);
+    return d.querySelector('.edo-acc');
+  };
+  var boton = function (acc, texto, clase, alTocar) {
+    var b = document.createElement('button'); b.textContent = texto; if (clase) b.className = clase;
+    b.addEventListener('click', function () { alTocar(b); }); acc.appendChild(b); return b;
+  };
+  // Quitar pide dos toques: el primero solo pregunta.
+  var botonQuitar = function (acc, op) {
+    boton(acc, 'Quitar', '', function (b) {
+      if (!b.dataset.seguro) { b.dataset.seguro = 1; b.textContent = '¿Seguro? Quitar'; b.className = 'ojo'; return; }
+      arreglaEdo([op], b);
+    });
+  };
+
+  if (c.etiquetas.length) {
+    var ce = sec('Ya lo tienes, pero sin tarjeta', 'no lo agregues otra vez');
+    c.etiquetas.forEach(function (g) {
+      var banco = g.banco.map(function (b) { return b.desc + ' ' + pesos(b.monto); }).join(' + ');
+      g.app.forEach(function (a) {
+        var acc = item(ce, a.concepto, pesos(a.monto), fechaEdo(a.fecha) + ' · en el banco: ' + banco);
+        boton(acc, 'Ponerle ' + c.tarjeta, 'pri', function (b) {
+          arreglaEdo([{ tipo: 'etiquetar', fila: a.fila, sello_concepto: a.concepto, sello_monto: a.monto }], b);
+        });
+      });
+    });
+  }
+
+  if (c.faltan.length) {
+    var cf = sec('Faltan en tu app', 'están en el banco');
+    var filas = [];
+    c.faltan.forEach(function (f) {
+      var acc = item(cf, f.desc, (f.tipo === 'abono' ? '−' : '') + pesos(f.monto),
+                     fechaEdo(f.fecha) + (f.tipo === 'abono' ? (f.sugerido === 'cashback' ? ' · cashback' : ' · pago a la tarjeta') : ''));
+      var op;
+      if (f.tipo === 'cargo') {
+        var cat = document.createElement('select');
+        ((E && E.categorias) || ['Otros']).forEach(function (k) {
+          var o = document.createElement('option'); o.value = k; o.textContent = k; cat.appendChild(o);
+        });
+        cat.value = 'Otros';
+        acc.appendChild(cat);
+        op = function () { return { tipo: 'gasto', fecha: f.fecha, concepto: f.desc, monto: f.monto, categoria: cat.value }; };
+      } else {
+        op = function () { return { tipo: f.sugerido, fecha: f.fecha, monto: f.monto }; };
+      }
+      filas.push(op);
+      boton(acc, 'Agregar', 'pri', function (b) { arreglaEdo([op()], b); });
+    });
+    if (filas.length > 1) {
+      var todo = document.createElement('button');
+      todo.className = 'chico'; todo.style.marginTop = '10px';
+      todo.textContent = 'Agregar los ' + filas.length;
+      todo.addEventListener('click', function () { arreglaEdo(filas.map(function (f) { return f(); }), todo); });
+      L.appendChild(todo);
+    }
+  }
+
+  if (c.casi.length) {
+    var cc = sec('Casi iguales', 'el monto no coincide');
+    c.casi.forEach(function (g) {
+      var banco = g.banco.map(function (b) { return b.desc + ' ' + pesos(b.monto); }).join(' + ');
+      var tuyo = g.app.map(function (a) { return a.concepto; }).join(' + ');
+      var acc = item(cc, tuyo + ' ' + pesos(g.montoApp), '→ ' + pesos(g.montoBanco),
+                     fechaEdo(g.app[0].fecha) + ' · en el banco: ' + banco);
+      if (g.corregible) {
+        var a = g.app[0];
+        boton(acc, 'Usar ' + pesos(g.montoBanco), 'pri', function (b) {
+          arreglaEdo([g.tipo === 'gasto'
+            ? { tipo: 'monto', fila: a.fila, sello_concepto: a.concepto, sello_monto: a.monto, nuevo: g.montoBanco }
+            : { tipo: 'montopago', fila: a.fila, sello_monto: a.monto, sello_fecha: a.fecha, nuevo: g.montoBanco }], b);
+        });
+      }
+    });
+  }
+
+  var sobran = c.sobran.filter(function (s) { return !s.tarde; });
+  if (sobran.length) {
+    var cs = sec('En tu app, pero no en el banco');
+    sobran.forEach(function (s) {
+      var acc = item(cs, s.concepto, pesos(s.monto), fechaEdo(s.fecha) + ' · ¿lo pagaste con otra tarjeta, o se canceló?');
+      botonQuitar(acc, s.tipo === 'gasto'
+        ? { tipo: 'quitargasto', fila: s.fila, sello_concepto: s.concepto, sello_monto: s.monto }
+        : { tipo: 'quitarpago', fila: s.fila, sello_monto: s.monto, sello_fecha: s.fecha });
+    });
+  }
+
+  if (tarde.length) {
+    var ct = sec('Puede salir en tu siguiente estado', 'el banco los procesa días después');
+    tarde.forEach(function (s) { item(ct, s.concepto, pesos(s.monto), fechaEdo(s.fecha)).remove(); });
+  }
+
+  // Lo que ya cuadra, plegado: es para quien quiera ver por qué.
+  var deAntes = c.deAntes || [];
+  if (c.juntos.length || c.anulados.length || deAntes.length) {
+    var det = document.createElement('details');
+    det.innerHTML = '<summary>Cómo cuadró lo demás</summary>';
+    c.juntos.forEach(function (g) {
+      var p = document.createElement('p');
+      p.textContent = g.app.map(function (a) { return a.concepto + ' ' + pesos(a.monto); }).join(' + ') +
+        ' = ' + g.banco.map(function (b) { return b.desc + ' ' + pesos(b.monto); }).join(' + ');
+      det.appendChild(p);
+    });
+    c.anulados.forEach(function (x) {
+      var p = document.createElement('p');
+      p.textContent = x.cargo.desc + ' ' + pesos(x.cargo.monto) + ' se canceló con ' + x.abono.desc + ' ' +
+                      pesos(x.abono.monto) + ': no va en tu app.';
+      det.appendChild(p);
+    });
+    deAntes.forEach(function (x) {
+      var p = document.createElement('p');
+      p.textContent = x.desc + ' ' + pesos(x.monto) + ' (' + fechaEdo(x.fecha) + ') pagó deuda de antes de que tu app ' +
+                      'llevara esta tarjeta: no va en tu app, igual que esos gastos viejos.';
+      det.appendChild(p);
+    });
+    L.appendChild(det);
+  }
+}
+
+function arreglaEdo(ops, b) {
+  if (!EDO) return;
+  var antes = b.textContent;
+  b.disabled = true; b.textContent = '…';
+  errEdo('');
+  llamar('cotejoarreglo', { tarjeta: EDO.tarjeta, estado: EDO.estado, ops: ops }, function (r) {
+    if (!r || !r.ok) { b.disabled = false; b.textContent = antes; errEdo((r && r.mensaje) || 'No se pudo.'); return; }
+    if (r.estado) { var est = r.estado; delete r.estado; pintar(est); }
+    EDO.cotejo = r;
+    pintaCotejo();
+  }, function () { b.disabled = false; b.textContent = antes; errEdo(FALTA_API ? SIN_API : SIN_RED); });
 }
 
 $('abrirTarjetas').addEventListener('click', function () {
