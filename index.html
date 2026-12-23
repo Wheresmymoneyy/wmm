@@ -56,12 +56,19 @@
     display:flex; flex-direction:column;
     height:100%; max-width:640px; margin:0 auto;
   }
+  /* overflow-x:hidden a propósito (v30). Con solo overflow-y:auto el
+     navegador pone overflow-x en auto también, y en Safari —que mide la
+     letra monoespaciada un poco más ancha que Chrome— bastaba un renglón
+     unos píxeles más ancho para que la lista se pudiera arrastrar a los
+     lados. touch-action:pan-y deja solo el desplazamiento vertical. */
   #lienzo {
     flex:1 1 auto; min-height:0;
-    overflow-y:auto; -webkit-overflow-scrolling:touch;
-    overscroll-behavior-y:contain;
+    overflow-y:auto; overflow-x:hidden; -webkit-overflow-scrolling:touch;
+    overscroll-behavior-y:contain; overscroll-behavior-x:none;
+    touch-action:pan-y;
     padding:0 16px 28px;
   }
+  .pantalla, .tarjeta, details.mes, .lista, .lista .item { min-width:0; max-width:100%; }
   .pantalla { display:none; }
   .pantalla.activa { display:block; }
 
@@ -742,7 +749,7 @@
       <div class="titulo-sec">Tu cuenta</div>
       <p style="margin:0 0 6px;font-size:15px">Estás dentro como <strong id="quienSoy">—</strong>.</p>
       <p style="margin:0;font-size:13px;color:var(--muted)">Para compartir la app, manda el enlace de arriba. Cada persona crea su usuario y sus números quedan separados de los tuyos.</p>
-      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 29 · <span id="medidas">—</span></p>
+      <p style="margin:14px 0 0;font-size:11.5px;color:var(--muted)">Versión 30 · <span id="medidas">—</span></p>
     </div>
   </section>
   </main>
